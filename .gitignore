@@ -1,0 +1,9 @@
+# Only the source code and how to run it go on GitHub.
+*
+!.gitignore
+!README.md
+!RUN_ON_PC.md
+!requirements.txt
+!requirements-pc.txt
+!src/
+!src/*.py

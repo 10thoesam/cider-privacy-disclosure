@@ -1,0 +1,10 @@
+# Install PyTorch with CUDA first (see RUN_ON_PC.md), then: pip install -r requirements-pc.txt
+numpy
+pandas
+pyarrow
+scikit-learn
+scipy
+matplotlib
+transformers
+sentence-transformers
+accelerate
