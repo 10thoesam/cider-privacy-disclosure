@@ -43,8 +43,13 @@ def fold_splits(long=None):
     return out
 
 
+# models left out of every analysis and report (their prediction files stay in results/)
+EXCLUDE = {"gbm", "gbm_nohist", "gbm_notext"}
+
+
 def available_models():
-    return sorted(f[6:-4] for f in os.listdir(RESULTS_DIR) if f.startswith("preds_") and f.endswith(".csv"))
+    return sorted(f[6:-4] for f in os.listdir(RESULTS_DIR)
+                  if f.startswith("preds_") and f.endswith(".csv") and f[6:-4] not in EXCLUDE)
 
 
 def load_preds(model, split=None):
