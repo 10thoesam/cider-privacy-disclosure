@@ -7,3 +7,12 @@
 !requirements-pc.txt
 !src/
 !src/*.py
+
+src/build_report.py
+src/build_analysis_report.py
+
+src/build_report.py
+src/build_analysis_report.py
+
+src/build_report.py
+src/build_analysis_report.py

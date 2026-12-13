@@ -19,7 +19,7 @@ Data: **CIDER** (Guo et al., 2026), 14,850 YES/NO disclosure annotations from
 data/                 scenarios.jsonl, user_ratings.jsonl  (downloaded from Hugging Face)
 src/data.py           long table (one row per annotation) + MiniLM sentence embeddings
 src/features.py       target-context, population-prior and *history* features; history size k
-src/run_models.py     trivial baselines, history-only predictors, logistic regression, gradient boosting
+src/run_models.py     trivial baselines, history-only predictors, logistic regression
 src/train_transformer.py  fine-tuned DistilRoBERTa / RoBERTa-base + history-feature head ("hybrid")
 src/evaluate.py       accuracy / F1 / FPR / FNR / AUROC / Brier / ECE, temperature scaling,
                       risk-coverage and false-positive-coverage curves, all figures
@@ -49,7 +49,7 @@ mkdir -p data && cd data \
 .venv/bin/python src/train_transformer.py --epochs 2 --model roberta-base --out roberta # RoBERTa-base, ~2.5 h
 .venv/bin/python src/evaluate.py          # tables + figures into results/
 .venv/bin/python src/analysis_a_atypicality.py     # < 1 min, uses the saved predictions
-.venv/bin/python src/analysis_b_fit_diagnostic.py  # ~8 min, refits logreg (C grid) and GBM per fold
+.venv/bin/python src/analysis_b_fit_diagnostic.py  # ~6 min, refits logreg (C grid) per fold
 .venv/bin/python src/analysis_c_learning_curve.py  # ~10 min, 125 refits of logreg no-text
 ```
 

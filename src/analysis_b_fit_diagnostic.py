@@ -7,8 +7,7 @@ the five folds before computing accuracy and AUROC, so "test" covers every user
 once and "train"/"val" cover every user four times / once.
 
 Logistic regression is refit over a regularization grid and four feature
-subsets; gradient boosting is refit as-is (trees chosen on the val users); the
-two fine-tuned transformers are read from their saved predictions (val and test
+subsets; the two fine-tuned transformers are read from their saved predictions (val and test
 only, no training-set predictions were saved and refitting takes hours).
 
 Rows are pooled over all history sizes k (the same mixture the models were
@@ -27,8 +26,7 @@ import pandas as pd
 from analysis_utils import acc, auroc, ensure_dirs, fold_splits, load_preds
 from data import RESULTS_DIR, get_embeddings, get_long
 from features import PopulationPriors, build_examples, participant_meta, scenario_meta, user_tables
-from run_models import EVAL_KS, SEED, TRAIN_KS, emb_matrix, fit_gbm, fit_logreg, text_of
-from sklearn.decomposition import PCA
+from run_models import EVAL_KS, TRAIN_KS, fit_logreg, text_of
 
 C_GRID = [0.01, 0.1, 0.3, 1.0, 10.0, 100.0]
 FEATURE_SETS = ["all", "no_text", "no_hist", "hist_only"]
@@ -76,21 +74,6 @@ def main():
                                                      max_features=20000).fit(Ttr).vocabulary_)
                     nfeat[("logreg", fs)] = len(cols) + n_text
             print(f"  logreg {fs} x {len(C_GRID)} C values done [{time.time() - t0:.0f}s]", flush=True)
-
-        # gradient boosting as-is (two variants)
-        uniq = np.stack(list(emb.values()))
-        pca = PCA(n_components=24, random_state=SEED).fit(uniq)
-        Z = {"train": pca.transform(emb_matrix(mtr, emb)), "val": pca.transform(emb_matrix(mca, emb)),
-             "test": pca.transform(emb_matrix(mte, emb))}
-        for name, use_emb in (("gbm", True), ("gbm_notext", False)):
-            A = np.hstack([Xtr.to_numpy()] + ([Z["train"]] if use_emb else []))
-            B = np.hstack([Xca.to_numpy()] + ([Z["val"]] if use_emb else []))
-            clf, n = fit_gbm(A, mtr.y, B, mca.y)
-            for split, X, m, T in splits:
-                M = np.hstack([X.to_numpy()] + ([Z[split]] if use_emb else []))
-                put((name, "all" if use_emb else "no_text", np.nan), split, m, clf.predict_proba(M)[:, 1])
-            nfeat[(name, "all" if use_emb else "no_text")] = A.shape[1]
-            print(f"  {name} done ({n} trees) [{time.time() - t0:.0f}s]", flush=True)
 
     # transformers from saved predictions (no train predictions available)
     for name in ("transformer", "roberta"):

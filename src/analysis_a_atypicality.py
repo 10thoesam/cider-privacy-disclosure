@@ -34,7 +34,7 @@ from analysis_utils import FIG_DIR, MODEL_LABEL, acc, available_models, ensure_d
 from data import RESULTS_DIR, get_long
 
 K_SMALL, K_LARGE = "0", "all"
-FIG_MODELS = ["pop_sv", "user_cell", "user_cf", "logreg_nohist", "logreg_notext", "gbm", "transformer", "roberta"]
+FIG_MODELS = ["pop_sv", "user_cell", "user_cf", "logreg_nohist", "logreg_notext", "logreg", "transformer", "roberta"]
 
 
 def population_norms(long):
@@ -66,7 +66,7 @@ def main():
     print(f"norm rule (YES iff train+val YES-rate >= 0.5) accuracy on test annotations: {norm_rule_acc:.4f}")
 
     order = ["pop_cell", "pop_sv", "user_cell", "user_sim", "user_cf", "logreg_nohist", "logreg_notext", "logreg",
-             "logreg_cf", "gbm_nohist", "gbm_notext", "gbm", "transformer", "roberta"]
+             "logreg_cf", "transformer", "roberta"]
     avail = set(available_models())
     models = [m for m in order if m in avail] + sorted(avail - set(order) - {"always_yes", "always_no"})
     summary = []
@@ -132,6 +132,8 @@ def main():
         ax.set_xticks(x); ax.set_xticklabels(["typical", "middle", "atypical"], fontsize=9)
         ax.set_title(MODEL_LABEL.get(m, m), fontsize=10)
         ax.set_ylim(40, 100); ax.grid(axis="y", alpha=0.3)
+    for ax in axes.ravel()[len(fm):]:
+        ax.set_visible(False)
     for ax in axes[:, 0]:
         ax.set_ylabel("per-user accuracy (%)")
     axes[0, 0].legend(fontsize=8, loc="upper right")

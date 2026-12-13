@@ -57,11 +57,17 @@ LLM_REF = {
 K_ORDER = ["0", "1", "2", "4", "6", "all"]
 
 
+# models left out of the report (their prediction files stay in results/)
+EXCLUDE = {"gbm", "gbm_nohist", "gbm_notext"}
+
+
 def load_preds():
     out = {}
     for f in sorted(os.listdir(RESULTS_DIR)):
         if f.startswith("preds_") and f.endswith(".csv"):
             name = f[len("preds_"):-4]
+            if name in EXCLUDE:
+                continue
             df = pd.read_csv(os.path.join(RESULTS_DIR, f), dtype={"k": str})
             out[name] = df
     return out
