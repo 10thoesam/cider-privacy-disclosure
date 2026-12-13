@@ -1,13 +1,11 @@
-"""Data loading and preprocessing for the CIDER privacy-disclosure dataset.
+"""loads + cleans up the CIDER data (Guo et al. 2026)
 
-CIDER (Guo et al., 2026) ships two JSONL files:
-  * data/scenarios.jsonl    - 60 scenarios, each with 9 disclosure variants
-                              (variant_{g}{i}: g = granularity 1..3, i = identifiability 1..3)
-  * data/user_ratings.jsonl - 169 participants, each rating up to 10 scenarios x 9 variants
-                              (s{k}_var{gi}_rating: 1.0 = YES (willing to disclose), 2.0 = NO)
+two files we pull from huggingface
+  scenarios.jsonl -> 60 scenarios, each one got 9 message variants (g = granularity 1-3, i = identifiability 1-3)
+  user_ratings.jsonl -> 169 people, each rated up to 10 scenarios x 9 variants (1.0 = YES share it, 2.0 = NO)
 
-This module turns the wide ratings file into one long table with one row per
-binary annotation (14,850 rows) and attaches scenario/participant metadata.
+ratings file is wide so we flip it into a long table -> one row per yes/no answer (14,850 rows)
+and stick the scenario + participant info on each row
 """
 from __future__ import annotations
 
@@ -41,12 +39,8 @@ def load_raw():
 
 
 def build_long_table() -> pd.DataFrame:
-    """One row per (participant, scenario, variant) annotation.
-
-    Columns added:
-      pid, scenario_id, slot, variant ("11".."33"), g (1-3), i (1-3),
-      y (1 = YES / willing to disclose, 0 = NO), variant_text, plus metadata.
-    """
+    """one row per (person, scenario, variant) -> y is 1 if they said YES, 0 if NO
+    also adds g, i, the variant text and all the metadata"""
     scenarios, ratings = load_raw()
     rows = []
     for _, r in ratings.iterrows():
@@ -68,10 +62,10 @@ def build_long_table() -> pd.DataFrame:
                     "y": 1 if float(val) == 1.0 else 0,
                 })
     long = pd.DataFrame(rows)
-    # participant metadata
+    # tack on the participant stuff (role, age, privacy score etc)
     pmeta = ratings[PARTICIPANT_META].rename(columns={"Participant_ID": "pid"})
     long = long.merge(pmeta, on="pid", how="left")
-    # scenario metadata + variant text
+    # same thing for scenario info + the actual message text
     smeta = scenarios[SCENARIO_META].copy()
     long = long.merge(smeta, on="scenario_id", how="left")
     text_map = {}
@@ -99,7 +93,7 @@ def get_long() -> pd.DataFrame:
 
 
 def variant_texts() -> pd.DataFrame:
-    """540 rows: (scenario_id, variant, text) for embedding."""
+    """all 540 messages (60 scenarios x 9) -> gets fed to the embedder"""
     scenarios, _ = load_raw()
     rows = []
     for _, s in scenarios.iterrows():
@@ -111,11 +105,8 @@ def variant_texts() -> pd.DataFrame:
 
 @lru_cache(maxsize=1)
 def get_embeddings() -> dict:
-    """Sentence-transformer (all-MiniLM-L6-v2) embeddings of each variant text.
-
-    Returns dict (scenario_id, variant) -> unit-norm np.ndarray[384].
-    Cached on disk so the model is only run once.
-    """
+    """MiniLM embeddings for every message -> dict of (scenario_id, variant) -> 384 dim vector
+    saved to cache/ so we only gotta run the model once"""
     os.makedirs(CACHE_DIR, exist_ok=True)
     path = os.path.join(CACHE_DIR, "variant_emb.npz")
     vt = variant_texts()

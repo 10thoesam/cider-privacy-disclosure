@@ -1,18 +1,16 @@
-"""Fine-tune a pretrained transformer for personalized disclosure prediction.
+"""fine tunes a pretrained transformer to predict what each person would share
 
-Architecture ("hybrid" encoder):
+setup ("hybrid" model)
     text  --> DistilRoBERTa --> [CLS] (768)  --\
                                                  concat --> MLP --> P(YES)
     history + context features --> Linear+ReLU (64) --/
 
-The text carries the full semantic context of the *target* (role, scenario
-narrative, recipient, channel, granularity / identifiability tag and the
-message variant itself).  The user's *history* enters through the numeric
-history features of features.py (shrunk YES-rates, similarity-weighted rate,
-9-cell leniency profile), so a single model handles any history size k.
+text has all the context for the target -> role, scenario story, recipient, channel,
+g/i tag and the message itself. users history comes in thru the number features
+from features.py (shrunk YES rates, similarity rate, leniency profile) so one model works for any k
 
-Same 5-fold participant split as run_models.py; the calibration users of each
-fold are used for epoch selection and later for temperature scaling.
+same 5 fold participant split as run_models.py -> calibration users pick the best epoch
+and later get used for temperature scaling
 """
 from __future__ import annotations
 
@@ -68,7 +66,7 @@ def build_text(meta, long):
 
 class HybridClassifier(nn.Module):
     def __init__(self, n_feat, name=MODEL_NAME, feat_dim=64, hidden=256, dropout=0.2):
-        """name: any Hugging Face encoder checkpoint, e.g. distilroberta-base or roberta-base."""
+        """name -> any huggingface encoder, like distilroberta-base or roberta-base"""
         super().__init__()
         self.enc = AutoModel.from_pretrained(name)
         d = self.enc.config.hidden_size
@@ -139,7 +137,7 @@ def run(epochs=3, bs=32, lr_enc=2e-5, lr_head=1e-3, folds_to_run=None, out_name=
         sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=[lr_enc, lr_head], total_steps=n_steps,
                                                     pct_start=0.1, anneal_strategy="linear")
         loss_fn = nn.BCEWithLogitsLoss()
-        use_amp = dev.type == "cuda"          # fp16 mixed precision on NVIDIA GPUs (2-3x faster); fp32 elsewhere
+        use_amp = dev.type == "cuda"          # fp16 on nvidia gpus -> 2-3x faster, everything else stays fp32
         scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
         best_acc, best_state = -1, None
         g = torch.Generator().manual_seed(SEED + fi)

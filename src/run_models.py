@@ -1,25 +1,24 @@
-"""Train and evaluate the non-neural models with 5-fold cross-validation over
-participants: every participant is a *test* user in exactly one fold, and the
-supervised models never see a test user's decisions at training time.  Within
-the test fold, every annotation of a test user is predicted once per history
-size k, with history drawn from that same user's other scenarios.
+"""trains + scores all the non neural models w/ 5 fold CV split by participant
 
-Models
-  always_yes / always_no   trivial baselines (as in Guo et al. 2026)
-  pop_cell                 population YES-rate of the (g, i) cell          (training users)
-  pop_sv                   population YES-rate of (scenario, variant)      (training users)
-  user_cell                the user's own shrunk YES-rate on the same cell (history only)
-  user_sim                 similarity-weighted YES-rate over the user's history (MiniLM cosine)
-  user_cf                  collaborative filtering: YES-rate of *similar training users* on the
-                           same (scenario, variant); similarity = kernel on 9-cell leniency profiles
-  logreg                   logistic regression on structured + history + TF-IDF text
-  logreg_cf                logreg + the collaborative-filtering feature
-  logreg_nohist / _notext  ablations of logreg
-  gbm                      histogram gradient boosting on structured + history + PCA(MiniLM) text,
-                           number of trees chosen on the calibration users
-  gbm_nohist / gbm_notext  ablations of gbm
+every person is a test user in exactly one fold -> models never see a test users answers in training.
+each test answer gets predicted once per k, history comes from that same users other scenarios
 
-Outputs results/preds_<model>.csv with columns pid, scenario_id, variant, k, y, p, fold, split.
+models
+  always_yes / always_no   dumb baselines (same as Guo et al. 2026)
+  pop_cell                 population YES rate for the (g, i) cell -> training users
+  pop_sv                   population YES rate for (scenario, variant) -> training users
+  user_cell                users own shrunk YES rate on the same cell -> history only
+  user_sim                 YES rate over the users history weighted by MiniLM similarity
+  user_cf                  collab filtering -> YES rate of similar training users on same (scenario, variant),
+                           similar = kernel on the 9 cell leniency profiles
+  logreg                   logistic regression on structured + history + tfidf text
+  logreg_cf                logreg + the collab filtering feature
+  logreg_nohist / _notext  logreg ablations
+  gbm                      gradient boosting on structured + history + PCA(MiniLM),
+                           # of trees picked on the calibration users
+  gbm_nohist / gbm_notext  gbm ablations
+
+writes results/preds_<model>.csv -> cols pid, scenario_id, variant, k, y, p, fold, split
 """
 from __future__ import annotations
 
@@ -58,7 +57,7 @@ def make_folds(long, n_folds=N_FOLDS, seed=SEED):
 
 
 def split_cal(train_pids, seed):
-    """Hold out ~20% of training users as a calibration / validation set."""
+    """hold out ~20% of training users -> calibration / validation set"""
     rng = np.random.default_rng(seed)
     p = np.array(train_pids)
     rng.shuffle(p)
@@ -75,17 +74,18 @@ def emb_matrix(meta, emb):
     return np.stack([emb[(s, v)] for s, v in zip(meta.scenario_id, meta.variant)])
 
 
-# ---------------------------------------------------------------- collaborative filtering
+# ---------------------------------------------------------------- collab filtering
 class CollabFilter:
-    """For a target (user u, scenario s, variant v) with history profile prof_u (9 shrunk
-    YES-rates), predict the kernel-weighted YES-rate of training users u' != u who rated s,
-    where the weight is exp(-||prof_u - prof_u'||^2 / (2 bw^2)) and prof_u' is u''s profile
-    on all of their scenarios *except* s.  Shrunk toward the population (s, v) prior."""
+    """predicts using other training users who rated the same scenario s
+
+    weight for each other user u' -> exp(-||prof_u - prof_u'||^2 / (2 bw^2)),
+    prof = 9 shrunk YES rates and u''s profile leaves out s so no cheating.
+    result is their weighted YES rate shrunk toward the population (s, v) prior"""
 
     def __init__(self, long, fit_pids, priors, bw=0.35, shrink=2.0):
         self.bw, self.shrink, self.priors = bw, shrink, priors
         tables = user_tables(long[long.pid.isin(fit_pids)])
-        self.raters = {}  # scenario -> list of (pid, profile_excluding_s (9,), labels (9,))
+        self.raters = {}  # scenario -> list of (pid, profile w/o s (9,), labels (9,))
         for pid, scen in tables.items():
             sids = list(scen)
             Y = np.stack([scen[s] for s in sids])
@@ -101,7 +101,7 @@ class CollabFilter:
         out = np.zeros(len(X))
         P = X[PROF_COLS].to_numpy()
         for (pid, s), idx in meta.groupby(["pid", "scenario_id"]).indices.items():
-            # all rows of this (pid, s) share k/draw groups; handle per row (profiles differ by draw)
+            # rows here span diff k/draws -> profiles change per draw so we go row by row
             if s not in self.raters:
                 out[idx] = [self.priors.sv(s, v) for v in meta.variant.to_numpy()[idx]]
                 continue
@@ -128,7 +128,7 @@ def pick_bandwidth(long, fit_pids, priors, Xca, mca):
     return best[1], best[2]
 
 
-# ---------------------------------------------------------------- learners
+# ---------------------------------------------------------------- the actual models
 def fit_logreg(Xtr, mtr, texts_tr, use_text=True, C=0.3):
     sc = StandardScaler().fit(Xtr)
     parts = [csr_matrix(sc.transform(Xtr))]
@@ -151,7 +151,7 @@ def fit_gbm(Atr, ytr, Aca, yca, max_iter=500):
                                          max_leaf_nodes=15, min_samples_leaf=100, l2_regularization=5.0,
                                          early_stopping=False, random_state=SEED)
     clf.fit(Atr, ytr)
-    # choose the number of trees on the *calibration users* (no user overlap with training)
+    # pick # of trees on the calibration users -> none of them are in training
     best_n, best_ll = max_iter, np.inf
     for n, pr in enumerate(clf.staged_predict_proba(Aca), start=1):
         if n % 10 == 0 or n == max_iter:

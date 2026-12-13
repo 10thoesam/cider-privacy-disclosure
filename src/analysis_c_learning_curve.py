@@ -1,19 +1,15 @@
-"""Analysis C: learning curve over the number of training USERS.
+"""analysis C -> learning curve over how many training USERS we got
 
-Model: logistic regression without text (the cheapest supervised model and the
-best one, C = 0.3, hyperparameters fixed).  For every fold, the fold's training
-users are subsampled by user (never by example) at fractions 0.10, 0.25, 0.50,
-0.75, 1.00, with 5 random subsets per fraction (seeds 0-4).  The WHOLE pipeline
-is refit on the subset: population priors / norms, every history feature (they
-shrink toward the priors), the scaler and the classifier.  Val and test users are
-unchanged; their features are rebuilt with the subset's priors, exactly as the
-pipeline would do for a deployment trained on that many users.  Metrics are
-pooled across the five folds, so one row = one (fraction, repeat) over all 169
-test users.
+model is logreg w/o text (cheapest one and also the best, C = 0.3 fixed)
+each fold we subsample train users by person (never by example) at 0.10, 0.25, 0.50, 0.75, 1.00
+5 random subsets per fraction (seeds 0-4)
+the WHOLE pipeline gets refit on the subset -> priors / norms, every history feature (they shrink toward the priors), scaler and classifier
+val + test users stay the same but their features get rebuilt w/ the subsets priors, like a real deployment trained on that many people
+metrics pooled over the 5 folds -> one row = one (fraction, repeat) over all 169 test users
 
-Outputs
-  results/learning_curve.csv        one row per (fraction, repeat)
-  figures/fig8_learning_curve.png   mean train / test accuracy with +/- 1 std over repeats
+writes
+  results/learning_curve.csv -> one row per (fraction, repeat)
+  figures/fig8_learning_curve.png -> mean train / test acc w/ +/- 1 std over repeats
 """
 from __future__ import annotations
 
@@ -42,7 +38,7 @@ def main():
     long, emb = get_long(), get_embeddings()
     tables, smeta, pmeta = user_tables(long), scenario_meta(long), participant_meta(long)
     splits = fold_splits(long)
-    store = {}   # (frac, rep) -> {split: [(y, p, k)]}, n_users
+    store = {}   # (frac, rep) -> {split -> [(y, p, k)]}, n_users
     for fi, fit_pids, cal_pids, test_pids in splits:
         fit_pids = np.array(fit_pids)
         for frac in FRACTIONS:

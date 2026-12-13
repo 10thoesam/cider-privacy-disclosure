@@ -1,20 +1,16 @@
-"""Analysis B, diagnostic 1: train vs val vs test fit (over- or underfitting?).
+"""analysis B -> train vs val vs test fit, are we overfitting or underfitting
 
-For every fold the models are refit exactly as in run_models.py (same training
-rows, same seeds), then applied to the training rows, the validation ("cal")
-users and the test users with a 0.5 threshold.  Predictions are pooled across
-the five folds before computing accuracy and AUROC, so "test" covers every user
-once and "train"/"val" cover every user four times / once.
+each fold refits the models just like run_models.py (same rows, same seeds) then predicts on
+train rows, val ("cal") users and test users w/ a 0.5 cutoff
+preds get pooled over all 5 folds before acc + AUROC -> so test covers everyone once, train 4 times, val once
 
-Logistic regression is refit over a regularization grid and four feature
-subsets; gradient boosting is refit as-is (trees chosen on the val users); the
-two fine-tuned transformers are read from their saved predictions (val and test
-only, no training-set predictions were saved and refitting takes hours).
+logreg -> refit over a C grid and 4 feature subsets
+gbm -> refit as is (trees picked on val users)
+transformers -> just read from saved preds (val + test only, no train preds saved and refitting takes hours)
 
-Rows are pooled over all history sizes k (the same mixture the models were
-trained on); the test accuracy at k = all is added as an extra column.
+rows pooled over all history sizes k (same mix the models trained on), test acc at k = all is an extra column
 
-Output: results/diagnostic_fit.csv
+writes results/diagnostic_fit.csv
 """
 from __future__ import annotations
 
@@ -39,7 +35,7 @@ def main():
     t0 = time.time()
     long, emb = get_long(), get_embeddings()
     tables, smeta, pmeta = user_tables(long), scenario_meta(long), participant_meta(long)
-    store = {}   # (model, features, C) -> {split: [(y, p, k)]}
+    store = {}   # (model, features, C) -> {split -> [(y, p, k)]}
     nfeat = {}
 
     def put(key, split, m, p):
@@ -77,7 +73,7 @@ def main():
                     nfeat[("logreg", fs)] = len(cols) + n_text
             print(f"  logreg {fs} x {len(C_GRID)} C values done [{time.time() - t0:.0f}s]", flush=True)
 
-        # gradient boosting as-is (two variants)
+        # gbm as is (two versions)
         uniq = np.stack(list(emb.values()))
         pca = PCA(n_components=24, random_state=SEED).fit(uniq)
         Z = {"train": pca.transform(emb_matrix(mtr, emb)), "val": pca.transform(emb_matrix(mca, emb)),
@@ -92,7 +88,7 @@ def main():
             nfeat[(name, "all" if use_emb else "no_text")] = A.shape[1]
             print(f"  {name} done ({n} trees) [{time.time() - t0:.0f}s]", flush=True)
 
-    # transformers from saved predictions (no train predictions available)
+    # transformers come from saved preds (we dont have train preds for them)
     for name in ("transformer", "roberta"):
         path = os.path.join(RESULTS_DIR, f"preds_{name}.csv")
         if not os.path.exists(path):
@@ -130,7 +126,7 @@ def main():
     print("\nTrain / val / test fit (accuracy in %, pooled over folds and history sizes)")
     print(P.to_string(index=False))
 
-    # interpretation
+    # what it all means
     lr = D[(D.model == "logreg") & (D.features == "all")].sort_values("C")
     weak = lr.iloc[-1]; used = lr[lr.C == 0.3].iloc[0]
     print("\nInterpretation rule: train >> val/test = overfitting (more data or regularization would help); "

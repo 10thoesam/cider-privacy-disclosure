@@ -1,22 +1,15 @@
-"""Feature construction for personalized disclosure prediction.
+"""builds the features for predicting what each person would share
 
-Every example is a *target* annotation (user u, scenario s, variant v) together
-with a *history* H: a subset of the user's other scenarios, each with its nine
-YES/NO decisions.  Features fall in three groups:
+every example is a target answer (user, scenario, variant) plus a history H -> some of
+that user's other scenarios with all 9 yes/no answers each. features come in 3 groups
 
-  1. target-context features: granularity/identifiability of the variant,
-     scenario metadata (recipient type, transmission principle, ...),
-     the participant's role / condition / questionnaire scores, and
-     population priors estimated on *training users only*;
-  2. history features: shrunk YES-rates of the user over H, overall, on the
-     same (g, i) cell, same granularity, same identifiability, same recipient
-     type, similarity-weighted by sentence-embedding cosine, plus the user's
-     9-cell "leniency profile";
-  3. text: either a TF-IDF vector or a MiniLM sentence embedding of the
-     variant text (handled by the caller; here we just return the text).
+  1. target stuff -> g/i of the variant, scenario info (recipient type, channel etc),
+     the persons role + questionnaire scores, and population priors from training users only
+  2. history stuff -> users shrunk YES rates over H (overall, same cell, same g, same i,
+     same recipient type, similarity weighted w/ embeddings) plus their 9 cell "leniency profile"
+  3. text -> tfidf or MiniLM embedding, caller handles that, we just hand back the text
 
-History size k is a first-class variable so we can study RQ1 (learning from
-*limited* history) by varying k in {0, 1, 2, 4, 6, all}.
+k (history size) is its own variable so we can test RQ1 -> k in {0, 1, 2, 4, 6, all}
 """
 from __future__ import annotations
 
@@ -34,9 +27,9 @@ CAT_COLS = {
     "Condition": ["Human", "AI"],
     "Sex": ["Male", "Female"],
 }
-SHRINK_A = 1.0     # pseudo-count toward prior for history rates
-POP_SHRINK = 2.0   # pseudo-count for population (scenario, variant) priors
-SIM_TAU = 0.1      # softmax temperature on cosine similarity
+SHRINK_A = 1.0     # pseudo count pulling history rates toward the prior
+POP_SHRINK = 2.0   # pseudo count for the population (scenario, variant) priors
+SIM_TAU = 0.1      # softmax temp on cosine sim
 
 
 def shrunk_rate(y, prior, a=SHRINK_A):
@@ -45,7 +38,7 @@ def shrunk_rate(y, prior, a=SHRINK_A):
 
 
 class PopulationPriors:
-    """YES-rate priors estimated on the training users only (no leakage)."""
+    """population YES rates -> only from training users so nothing leaks"""
 
     def __init__(self, train_long: pd.DataFrame):
         self.p_global = train_long.y.mean()
@@ -56,13 +49,13 @@ class PopulationPriors:
         gs = train_long.groupby("scenario_id").y.agg(["sum", "count"])
         self.s_sum = {s: (r["sum"], r["count"]) for s, r in gs.iterrows()}
         self.p_s = {s: (a + POP_SHRINK * self.p_global) / (n + POP_SHRINK) for s, (a, n) in self.s_sum.items()}
-        # role-specific cell prior
+        # cell prior split up by role
         gr = train_long.groupby(["Role", "variant"]).y.mean()
         self.p_role_cell = gr.to_dict()
 
     def sv(self, s, v, y_own=None):
-        """(scenario, variant) prior; pass y_own to exclude the user's own label (leave-one-out,
-        used for *training* users so the feature has the same meaning as at test time)."""
+        """(scenario, variant) prior -> pass y_own to take out the users own label
+        (leave one out for training users so the feature means the same thing as at test time)"""
         if (s, v) not in self.sv_sum:
             return self.p_cell[v]
         a, n = self.sv_sum[(s, v)]
@@ -80,7 +73,7 @@ class PopulationPriors:
 
 
 def user_tables(long: pd.DataFrame):
-    """pid -> {scenario_id: np.array of 9 labels ordered by VARIANTS}"""
+    """pid -> {scenario_id -> array of the 9 labels in VARIANTS order}"""
     tables = {}
     for (pid, sid), grp in long.groupby(["pid", "scenario_id"]):
         vec = grp.set_index("variant").loc[VARIANTS, "y"].to_numpy()
@@ -99,7 +92,7 @@ def participant_meta(long: pd.DataFrame):
 
 
 def choose_history(all_hist, k, rng):
-    """Pick k of the user's other scenarios (k='all' -> every one)."""
+    """grab k of the users other scenarios at random (k='all' -> all of em)"""
     if k == "all" or k >= len(all_hist):
         return list(all_hist)
     if k == 0:
@@ -110,18 +103,16 @@ def choose_history(all_hist, k, rng):
 
 def build_examples(long, pids, priors: PopulationPriors, emb, ks, seed, draws_per_k=1,
                    tables=None, smeta=None, pmeta=None, loo=False):
-    """Create feature rows for every (user in pids, target scenario, k, draw).
+    """makes feature rows for every (user, target scenario, k, draw)
 
-    loo=True: the users are part of the set the priors were estimated on, so population
-    priors are computed leave-one-user-out (their own labels removed).
-    Returns (X: DataFrame of numeric features, meta: DataFrame with ids/labels/text).
-    """
+    loo=True -> these users were used to build the priors so we take their own labels out
+    returns (X -> numeric features, meta -> ids + labels)"""
     tables = tables or user_tables(long)
     smeta = smeta or scenario_meta(long)
     pmeta = pmeta or participant_meta(long)
     rng = np.random.default_rng(seed)
     feat_rows, meta_rows = [], []
-    E = {}  # cache of embedding matrices per scenario (9 x d)
+    E = {}  # embedding matrix per scenario (9 x d) so we dont keep restacking
     for sid in long.scenario_id.unique():
         E[sid] = np.stack([emb[(sid, v)] for v in VARIANTS])
 
@@ -174,7 +165,7 @@ def target_features(t, v, pm, smeta, priors, own=None):
 
 
 def history_features(t, H, scen, smeta, Et, E, priors, pm):
-    """Return a list of 9 dicts (one per target variant) of history features."""
+    """history features -> list of 9 dicts, one for each target variant"""
     n = len(H)
     out = []
     if n == 0:

@@ -1,23 +1,17 @@
-"""Analysis A: error analysis by user atypicality.
+"""analysis A -> errors broken down by how unusual a user is
+basically do the models just guess what most people would say, and does history help the people who dont follow the crowd
 
-Question: do the models mostly predict the population norm, and does history
-help the users who deviate from that norm?
+what stuff means
+  norm(s, v) -> YES rate of the non-test users (train + val) on that scenario + variant, test users never go in it
+  atypicality(u) -> avg |y - norm(s, v)| over all of user u's answers
+  tertiles -> test users cut into typical / middle / atypical by atypicality
+  accuracy -> per user acc from the saved test preds at k = 0 (no history) and k = all
+  norm rule -> say YES if norm(s, v) >= 0.5, we check how often each model at k = 0 agrees w/ it
 
-Definitions
-  norm(s, v)        YES-rate of the fold's *non-test* users (train + val users) on
-                    that exact scenario s and variant v.  Test users never enter it.
-  atypicality(u)    mean |y - norm(s, v)| over all of test user u's annotations
-                    (every scenario of u is a test target once, 9 variants each).
-  tertiles          test users split into typical / middle / atypical by atypicality.
-  accuracy          per-user accuracy from the saved test predictions at k = 0
-                    (no history) and k = all (every other scenario of the user).
-  norm rule         predict YES iff norm(s, v) >= 0.5; we report how often each
-                    model's k = 0 prediction agrees with it.
-
-Outputs
-  results/error_user_atypicality.csv          one row per test user
-  results/error_user_atypicality_summary.csv  one row per model: tertile means, rho, p
-  figures/fig6_atypicality.png                accuracy per tertile, k = 0 vs k = all
+writes
+  results/error_user_atypicality.csv -> one row per test user
+  results/error_user_atypicality_summary.csv -> one row per model (tertile means, rho, p)
+  figures/fig6_atypicality.png -> acc per tertile, k = 0 vs k = all
 """
 from __future__ import annotations
 
@@ -38,7 +32,7 @@ FIG_MODELS = ["pop_sv", "user_cell", "user_cf", "logreg_nohist", "logreg_notext"
 
 
 def population_norms(long):
-    """DataFrame of every test annotation with the fold's train+val norm attached."""
+    """every test answer with that folds train+val norm stuck on it"""
     rows = []
     for fi, train, val, test in fold_splits(long):
         ref = long[long.pid.isin(train + val)]
@@ -99,7 +93,7 @@ def main():
     users.to_csv(os.path.join(RESULTS_DIR, "error_user_atypicality.csv"), index=False)
     S.to_csv(os.path.join(RESULTS_DIR, "error_user_atypicality_summary.csv"), index=False)
 
-    # ---- readable summary
+    # ---- summary table you can actually read
     pd.set_option("display.width", 200)
     cols = ["label", "typical_acc_k0", "typical_acc_kall", "middle_acc_k0", "middle_acc_kall",
             "atypical_acc_k0", "atypical_acc_kall", "norm_rule_agreement_k0",
@@ -116,7 +110,7 @@ def main():
     print("\nPer-user accuracy (%) by atypicality tertile, k = 0 vs k = all; Spearman across test users")
     print(T.to_string(index=False))
 
-    # ---- figure: grouped bars, one panel per model
+    # ---- figure -> grouped bars, one panel per model
     fm = [m for m in FIG_MODELS if m in set(S.model)]
     fig, axes = plt.subplots(2, 4, figsize=(15, 6.4), sharey=True)
     for ax, m in zip(axes.ravel(), fm):

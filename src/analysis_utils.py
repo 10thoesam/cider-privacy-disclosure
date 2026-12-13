@@ -1,13 +1,11 @@
-"""Shared helpers for the analysis scripts (analysis_a_atypicality.py,
-analysis_b_fit_diagnostic.py, analysis_c_learning_curve.py).
+"""shared helpers for the 3 analysis scripts (a, b, c)
 
-The main pipeline (run_models.py) uses 5-fold cross-validation over participants:
-  * test users   = one fold (make_folds, seed 13);
-  * val users    = 20% of the remaining users (split_cal, seed 13 + fold), called
-                   "cal" in the prediction files;
-  * train users  = the other 80%, the only users any model is fit on.
-All three sets are user-disjoint within a fold, and every user is a test user in
-exactly one fold.  These helpers rebuild that split and load the saved predictions.
+run_models.py does 5-fold CV over people
+  test users -> one fold (make_folds, seed 13)
+  val users -> 20% of whats left (split_cal, seed 13 + fold), called "cal" in the pred files
+  train users -> the other 80%, only ones any model gets fit on
+no person shows up in two sets in the same fold and everybody is a test user exactly once
+these just rebuild that split and load the saved predictions
 """
 from __future__ import annotations
 
@@ -35,7 +33,7 @@ MODEL_LABEL = {
 
 
 def fold_splits(long=None):
-    """Return a list of (fold, train_pids, val_pids, test_pids), identical to run_models.run."""
+    """list of (fold, train_pids, val_pids, test_pids) -> exact same split run_models.run uses"""
     long = long if long is not None else get_long()
     folds = make_folds(long)
     out = []

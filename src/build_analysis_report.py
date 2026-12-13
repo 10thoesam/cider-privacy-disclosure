@@ -1,6 +1,5 @@
-"""Build the supplementary analysis report (Analyses A, B, C) from the CSVs the
-analysis scripts wrote.  Reuses the renderers of build_report.py so the output
-matches the main paper.  Writes report/analysis_report.{pdf,docx,md}."""
+"""builds the extra analysis report (A, B, C) from the csvs the analysis scripts spit out
+reuses build_report.py renderers so it looks same as the main paper -> writes report/analysis_report.{pdf,docx,md}"""
 from __future__ import annotations
 
 import os

@@ -1,7 +1,7 @@
-"""Build the final paper (DOCX + PDF) from the results tables and figures.
+"""builds the final paper (docx + pdf + tex + md) from the results tables and figures
 
-The narrative pulls every number from results/*.csv so the paper always matches
-the experiments that were actually run.  Usage:  python src/build_report.py
+every number gets pulled straight from results/*.csv -> so paper always matches what we actually ran
+run it -> python src/build_report.py
 """
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ def paper_blocks(R):
     rb = "roberta" in P
     rb_acc = A.loc["roberta", "acc"] if rb else float("nan")
 
-    # selective numbers for the best model (temperature scaled)
+    # selective numbers for best model (after temperature scaling)
     f = fps[(fps.model == best) & (fps.probs == "temp_scaled")].set_index("coverage")
     s = sel[(sel.model == best) & (sel.probs == "temp_scaled")].set_index("coverage")
     fdr_full = f.loc[1.0, "fdr"]; fdr_80 = f.loc[0.8, "fdr"]; fdr_60 = f.loc[0.6, "fdr"]; fdr_50 = f.loc[0.5, "fdr"]
@@ -508,7 +508,7 @@ def render_pdf(blocks, path):
 
 
 def _tex(t):
-    """Escape plain text for LaTeX and map the few non-ASCII glyphs the paper uses."""
+    """escapes text for latex -> also swaps out the few non-ascii symbols the paper uses"""
     rep = [("\\", r"\textbackslash{}"), ("&", r"\&"), ("%", r"\%"), ("$", r"\$"), ("#", r"\#"), ("_", r"\_"),
            ("{", r"\{"), ("}", r"\}"), ("~", r"\textasciitilde{}"), ("^", r"\textasciicircum{}"),
            ("±", r"$\pm$"), ("×", r"$\times$"), ("→", r"$\rightarrow$"), ("≥", r"$\geq$"), ("≤", r"$\leq$"),
@@ -592,7 +592,7 @@ def main():
     render_docx(blocks, os.path.join(OUT, "final_report.docx"))
     render_pdf(blocks, os.path.join(OUT, "final_report.pdf"))
     render_tex(blocks, os.path.join(OUT, "final_report.tex"))
-    # plain-text/markdown copy for quick reading
+    # markdown copy too so its quick to read
     with open(os.path.join(OUT, "final_report.md"), "w") as fh:
         for kind, *a in blocks:
             if kind == "title": fh.write(f"# {a[0]}\n\n")

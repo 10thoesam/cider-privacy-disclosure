@@ -1,13 +1,11 @@
-"""Evaluation: predictive performance (RQ1), calibration and selective
-classification (RQ2), figures and summary tables.
+"""scores all the models -> how good they predict (RQ1) + calibration and abstaining (RQ2), plus all the figures
 
-Reads results/preds_<model>.csv (written by run_models.py / train_transformer.py)
-and writes
-  results/metrics.csv          one row per (model, k): acc, user-macro acc, F1, FPR, FNR, AUROC, Brier, ECE, NLL
-  results/calibration.csv      ECE / Brier / NLL before and after temperature scaling (fit on the cal users)
-  results/selective.csv        risk-coverage curves and FP-focused selective metrics
-  results/per_variant.csv      accuracy / FP / FN per (g, i) cell for selected models
-  results/figures/*.png
+reads results/preds_<model>.csv (from run_models.py / train_transformer.py) and writes
+  metrics.csv -> one row per (model, k) with acc, per-user acc, F1, FPR, FNR, AUROC, Brier, ECE, NLL
+  calibration.csv -> ECE / Brier / NLL before + after temperature scaling (fit on cal users)
+  selective.csv -> risk-coverage curves and the false-positive focused stuff
+  per_variant.csv -> acc / FP / FN per (g, i) cell for a few models
+  figures/*.png
 """
 from __future__ import annotations
 
@@ -45,7 +43,7 @@ MODEL_LABELS = {
     "gbm": "Gradient boosting (MiniLM + history)",
     "transformer": "DistilRoBERTa hybrid (fine-tuned)", "roberta": "RoBERTa-base hybrid (fine-tuned)",
 }
-# Reference LLM numbers from Guo et al. (2026), Table 1 (accuracy %, history with full context)
+# LLM numbers we compare against -> Guo et al. 2026 table 1 (accuracy %, history w/ full context)
 LLM_REF = {
     "GPT-5.4 (medium)": {0: 61.87, 4: 71.07, 6: 72.45},
     "Claude Sonnet 4.6": {0: 60.57, 4: 70.91, 6: 71.98},
@@ -127,7 +125,7 @@ def apply_temperature(p, T):
 
 
 def selective_curve(y, p, coverages):
-    """Risk (error rate) at each coverage when abstaining on least-confident predictions."""
+    """error rate at each coverage if we skip the least confident predictions first"""
     conf = np.where(p >= 0.5, p, 1 - p)
     pred = (p >= 0.5).astype(int)
     err = (pred != y).astype(float)
@@ -141,12 +139,10 @@ def selective_curve(y, p, coverages):
 
 
 def fp_selective_curve(y, p, coverages):
-    """Selective *positive* prediction: keep only the most confident YES predictions.
-
-    coverage = fraction of originally-predicted-YES items we still accept;
-    fdr = share of accepted YES predictions that are wrong (true answer NO);
-    fp_kept = number of false positives still made; fp_total = at full coverage.
-    """
+    """same idea but only for YES predictions -> keep just the most confident YESes
+    coverage -> fraction of the predicted YES we still keep
+    fdr -> how many of the kept YES are wrong (person actually said NO)
+    fp_kept -> false positives still left, fp_total -> at full coverage"""
     pred_pos = p >= 0.5
     yp, pp = y[pred_pos], p[pred_pos]
     order = np.argsort(-pp, kind="stable")
@@ -167,7 +163,7 @@ def main():
     preds = load_preds()
     print("models:", list(preds))
 
-    # ---------------- RQ1: metrics per model / k ----------------
+    # ---------------- RQ1 -> metrics per model and k ----------------
     rows = []
     for m, df in preds.items():
         te = df[df.split == "test"]
@@ -180,7 +176,7 @@ def main():
     metrics = metrics.sort_values(["model", "k"])
     metrics.to_csv(os.path.join(RESULTS_DIR, "metrics.csv"), index=False)
 
-    # per-fold accuracy for std (k=all)
+    # accuracy per fold so we can get a std (k=all)
     fold_rows = []
     for m, df in preds.items():
         te = df[(df.split == "test") & (df.k == "all")]
@@ -190,7 +186,7 @@ def main():
     fold_summary = folds.groupby("model").acc.agg(["mean", "std"]).reset_index()
     fold_summary.to_csv(os.path.join(RESULTS_DIR, "fold_accuracy.csv"), index=False)
 
-    # paired per-user comparison (k=all): best model vs no-history GBM and vs user_sim
+    # paired test per user (k=all) -> best model vs GBM w/o history and vs user_sim
     if "logreg_notext" in preds and "logreg_nohist" in preds:
         from scipy.stats import wilcoxon
         a = preds["logreg_notext"]; b = preds["logreg_nohist"]
@@ -203,7 +199,7 @@ def main():
                        "wilcoxon_stat": float(stat.statistic), "p_value": float(stat.pvalue),
                        "users_improved": int((ua > ub).sum()), "users_worse": int((ua < ub).sum())}, fh, indent=2)
 
-    # ---------------- RQ2: calibration ----------------
+    # ---------------- RQ2 -> calibration ----------------
     cal_rows, rel_data = [], {}
     prob_models = [m for m in preds if m not in ("always_yes", "always_no")]
     for m in prob_models:
@@ -213,7 +209,7 @@ def main():
             ca = df[(df.split == "cal") & (df.k == k)]
             if len(te) == 0 or len(ca) == 0:
                 continue
-            # temperature fitted per fold on that fold's calibration users
+            # temperature gets fit per fold on that folds cal users
             p_ts = np.zeros(len(te))
             Ts = []
             for f in sorted(te.fold.unique()):
@@ -235,7 +231,7 @@ def main():
     calib = pd.DataFrame(cal_rows)
     calib.to_csv(os.path.join(RESULTS_DIR, "calibration.csv"), index=False)
 
-    # ---------------- RQ2: selective classification ----------------
+    # ---------------- RQ2 -> selective classification (abstain when unsure) ----------------
     coverages = np.round(np.arange(0.1, 1.0001, 0.05), 2)
     sel_rows, fp_rows = [], []
     for m in prob_models:
@@ -251,12 +247,12 @@ def main():
     selective.to_csv(os.path.join(RESULTS_DIR, "selective.csv"), index=False)
     fpsel = pd.concat(fp_rows, ignore_index=True)
     fpsel.to_csv(os.path.join(RESULTS_DIR, "selective_fp.csv"), index=False)
-    # area under risk-coverage curve
+    # area under the risk-coverage curve -> lower is better
     aurc = selective[selective.probs == "temp_scaled"].groupby("model").apply(
         lambda d: np.trapezoid(d.risk, d.coverage) / (d.coverage.max() - d.coverage.min())).rename("aurc").reset_index()
     aurc.to_csv(os.path.join(RESULTS_DIR, "aurc.csv"), index=False)
 
-    # ---------------- per-variant analysis ----------------
+    # ---------------- breakdown per variant cell ----------------
     pv = []
     for m in [x for x in ("logreg_notext", "logreg", "logreg_cf", "transformer", "roberta", "gbm", "logreg_nohist", "user_cf", "user_cell") if x in preds]:
         df = preds[m]
@@ -267,7 +263,7 @@ def main():
                        "yes_rate": g.y.mean(), "pred_yes_rate": (g.p >= 0.5).mean()})
     pd.DataFrame(pv).to_csv(os.path.join(RESULTS_DIR, "per_variant.csv"), index=False)
 
-    # per-user accuracy distribution (best model)
+    # how accuracy spreads out across users (best model)
     sup = [x for x in ("logreg", "logreg_notext", "logreg_cf", "gbm", "gbm_notext", "transformer", "roberta") if x in preds]
     accs = metrics[(metrics.k == "all") & (metrics.model.isin(sup))].set_index("model").acc
     best = accs.idxmax()
@@ -289,7 +285,7 @@ def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
               "user_cell": "#8c564b", "gbm_nohist": "#7f7f7f", "pop_sv": "#bcbd22", "pop_cell": "#17becf",
               "gbm_notext": "#e377c2"}
 
-    # Fig 1: accuracy vs history size, with LLM references
+    # fig 1 -> accuracy vs history size, LLM numbers drawn in too
     fig, ax = plt.subplots(figsize=(8, 5.2))
     kpos = {k: j for j, k in enumerate(K_ORDER)}
     for m in ["logreg_notext", "logreg", "transformer", "roberta", "gbm", "user_cf", "user_cell", "user_sim", "logreg_nohist"]:
@@ -311,7 +307,7 @@ def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
     fig.savefig(os.path.join(FIG, "fig1_acc_vs_k.png"), bbox_inches="tight")
     plt.close(fig)
 
-    # Fig 2: model comparison bar chart at k = all and k = 0
+    # fig 2 -> bar chart comparing models at k = all and k = 0
     fig, ax = plt.subplots(figsize=(10, 4.8))
     order = ["always_yes", "pop_cell", "pop_sv", "user_sim", "user_cell", "user_cf", "logreg_nohist",
              "logreg_cf", "logreg", "gbm", "transformer", "roberta", "logreg_notext"]
@@ -329,7 +325,7 @@ def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
     ax.set_title("Model comparison (test users)")
     fig.tight_layout(); fig.savefig(os.path.join(FIG, "fig2_model_comparison.png")); plt.close(fig)
 
-    # Fig 3: FPR / FNR per model at k=all
+    # fig 3 -> FPR and FNR for each model at k=all
     fig, ax = plt.subplots(figsize=(10, 4.2))
     ax.bar(x - 0.2, 100 * dall.fpr, width=0.4, label="false positive rate", color="#d62728")
     ax.bar(x + 0.2, 100 * dall.fnr, width=0.4, label="false negative rate", color="#1f77b4")
@@ -337,7 +333,7 @@ def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
     ax.set_ylabel("%"); ax.grid(axis="y", alpha=0.3); ax.legend(); ax.set_title("Error types at full history")
     fig.tight_layout(); fig.savefig(os.path.join(FIG, "fig3_fpr_fnr.png")); plt.close(fig)
 
-    # Fig 4: reliability diagrams before/after temperature scaling
+    # fig 4 -> reliability diagrams before and after temperature scaling
     show = [m for m in ("logreg_notext", "gbm", "transformer", "roberta") if m in rel_data]
     fig, axes = plt.subplots(1, len(show), figsize=(4 * len(show), 4), squeeze=False)
     bins = np.linspace(0, 1, 11)
@@ -357,7 +353,7 @@ def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
     fig.suptitle("Reliability diagrams (test users, k = all)")
     fig.tight_layout(); fig.savefig(os.path.join(FIG, "fig4_reliability.png")); plt.close(fig)
 
-    # Fig 5: risk-coverage curves
+    # fig 5 -> risk-coverage curves
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.3))
     for m in ["logreg_notext", "logreg", "transformer", "roberta", "gbm", "user_cell", "logreg_nohist"]:
         d = selective[(selective.model == m) & (selective.probs == "temp_scaled")]
@@ -372,7 +368,7 @@ def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
     axes[1].set_title("Selective positive prediction (reducing false positives)"); axes[1].grid(alpha=0.3); axes[1].legend(fontsize=7.5)
     fig.tight_layout(); fig.savefig(os.path.join(FIG, "fig5_risk_coverage.png")); plt.close(fig)
 
-    # Fig 6: per-variant heatmaps (accuracy, FPR, FNR) for best model
+    # fig 6 -> heatmaps per variant (accuracy, FPR, FNR) for the best model
     pv = pd.read_csv(os.path.join(RESULTS_DIR, "per_variant.csv"), dtype={"variant": str})
     d = pv[pv.model == best].set_index("variant")
     fig, axes = plt.subplots(1, 3, figsize=(11, 3.6))
@@ -388,7 +384,7 @@ def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
     fig.suptitle(f"{MODEL_LABELS[best]}: per-variant results (k = all)")
     fig.tight_layout(); fig.savefig(os.path.join(FIG, "fig6_per_variant.png")); plt.close(fig)
 
-    # Fig 7: per-user accuracy histogram, best vs no-history
+    # fig 7 -> histogram of per user accuracy, best model vs no history
     fig, ax = plt.subplots(figsize=(6.5, 3.8))
     for m, c in ((best, colors.get(best)), ("logreg_nohist", "#7f7f7f")):
         if m not in preds:
@@ -400,7 +396,7 @@ def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
     ax.set_title("How personalization is distributed across users")
     fig.tight_layout(); fig.savefig(os.path.join(FIG, "fig7_per_user.png")); plt.close(fig)
 
-    # Fig 8: dataset overview (YES rate per cell)
+    # fig 8 -> quick look at the dataset (YES rate per cell)
     long = pd.read_parquet(os.path.join(os.path.dirname(RESULTS_DIR), "cache", "long.parquet"))
     M = np.array([[long[long.variant == f"{g}{i}"].y.mean() for i in (1, 2, 3)] for g in (1, 2, 3)])
     fig, ax = plt.subplots(figsize=(4.5, 3.6))
