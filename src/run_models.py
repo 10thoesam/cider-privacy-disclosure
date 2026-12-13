@@ -14,9 +14,6 @@ models
   logreg                   logistic regression on structured + history + tfidf text
   logreg_cf                logreg + the collab filtering feature
   logreg_nohist / _notext  logreg ablations
-  gbm                      gradient boosting on structured + history + PCA(MiniLM),
-                           # of trees picked on the calibration users
-  gbm_nohist / gbm_notext  gbm ablations
 
 writes results/preds_<model>.csv -> cols pid, scenario_id, variant, k, y, p, fold, split
 """
@@ -29,8 +26,6 @@ import time
 import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix, hstack
-from sklearn.decomposition import PCA
-from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import log_loss
@@ -68,10 +63,6 @@ def split_cal(train_pids, seed):
 def text_of(meta, long):
     tm = long.drop_duplicates(["scenario_id", "variant"]).set_index(["scenario_id", "variant"])
     return [tm.loc[(s, v), "variant_text"] for s, v in zip(meta.scenario_id, meta.variant)]
-
-
-def emb_matrix(meta, emb):
-    return np.stack([emb[(s, v)] for s, v in zip(meta.scenario_id, meta.variant)])
 
 
 # ---------------------------------------------------------------- collab filtering
@@ -146,25 +137,6 @@ def fit_logreg(Xtr, mtr, texts_tr, use_text=True, C=0.3):
     return predict
 
 
-def fit_gbm(Atr, ytr, Aca, yca, max_iter=500):
-    clf = HistGradientBoostingClassifier(learning_rate=0.05, max_iter=max_iter, max_depth=4,
-                                         max_leaf_nodes=15, min_samples_leaf=100, l2_regularization=5.0,
-                                         early_stopping=False, random_state=SEED)
-    clf.fit(Atr, ytr)
-    # pick # of trees on the calibration users -> none of them are in training
-    best_n, best_ll = max_iter, np.inf
-    for n, pr in enumerate(clf.staged_predict_proba(Aca), start=1):
-        if n % 10 == 0 or n == max_iter:
-            ll = log_loss(yca, pr[:, 1])
-            if ll < best_ll:
-                best_ll, best_n = ll, n
-    clf2 = HistGradientBoostingClassifier(learning_rate=0.05, max_iter=best_n, max_depth=4,
-                                          max_leaf_nodes=15, min_samples_leaf=100, l2_regularization=5.0,
-                                          early_stopping=False, random_state=SEED)
-    clf2.fit(Atr, ytr)
-    return clf2, best_n
-
-
 def run(models, out_dir=RESULTS_DIR):
     os.makedirs(out_dir, exist_ok=True)
     long = get_long()
@@ -230,24 +202,6 @@ def run(models, out_dir=RESULTS_DIR):
                 preds["logreg_cf"].append(m.assign(fold=fi, split=split, p=f(X2, T)))
             print(f"  logreg_cf done [{time.time() - t0:.0f}s]", flush=True)
 
-        if any(m in models for m in ("gbm", "gbm_nohist", "gbm_notext")):
-            uniq = np.stack(list(emb.values()))
-            pca = PCA(n_components=24, random_state=SEED).fit(uniq)
-            Z = {"train": pca.transform(emb_matrix(mtr, emb)), "cal": pca.transform(emb_matrix(mca, emb)),
-                 "test": pca.transform(emb_matrix(mte, emb))}
-            def gbm_variant(name, cols, use_emb):
-                A = np.hstack([Xtr[cols].to_numpy()] + ([Z["train"]] if use_emb else []))
-                B = np.hstack([Xca[cols].to_numpy()] + ([Z["cal"]] if use_emb else []))
-                clf, n = fit_gbm(A, mtr.y, B, mca.y)
-                for split, X, m, T in splits:
-                    M = np.hstack([X[cols].to_numpy()] + ([Z[split]] if use_emb else []))
-                    preds[name].append(m.assign(fold=fi, split=split, p=clf.predict_proba(M)[:, 1]))
-                print(f"  {name} done ({n} trees) [{time.time() - t0:.0f}s]", flush=True)
-            allc = list(Xtr.columns)
-            if "gbm" in models: gbm_variant("gbm", allc, True)
-            if "gbm_nohist" in models: gbm_variant("gbm_nohist", nohist, True)
-            if "gbm_notext" in models: gbm_variant("gbm_notext", allc, False)
-
     for m, parts in preds.items():
         df = pd.concat(parts, ignore_index=True)
         df.to_csv(os.path.join(out_dir, f"preds_{m}.csv"), index=False)
@@ -260,7 +214,6 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+",
                     default=["always_yes", "always_no", "pop_cell", "pop_sv", "user_cell", "user_sim", "user_cf",
-                             "logreg", "logreg_nohist", "logreg_notext", "logreg_cf",
-                             "gbm", "gbm_nohist", "gbm_notext"])
+                             "logreg", "logreg_nohist", "logreg_notext", "logreg_cf"])
     args = ap.parse_args()
     run(args.models)

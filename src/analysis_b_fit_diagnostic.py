@@ -5,7 +5,6 @@ train rows, val ("cal") users and test users w/ a 0.5 cutoff
 preds get pooled over all 5 folds before acc + AUROC -> so test covers everyone once, train 4 times, val once
 
 logreg -> refit over a C grid and 4 feature subsets
-gbm -> refit as is (trees picked on val users)
 transformers -> just read from saved preds (val + test only, no train preds saved and refitting takes hours)
 
 rows pooled over all history sizes k (same mix the models trained on), test acc at k = all is an extra column
@@ -23,8 +22,7 @@ import pandas as pd
 from analysis_utils import acc, auroc, ensure_dirs, fold_splits, load_preds
 from data import RESULTS_DIR, get_embeddings, get_long
 from features import PopulationPriors, build_examples, participant_meta, scenario_meta, user_tables
-from run_models import EVAL_KS, SEED, TRAIN_KS, emb_matrix, fit_gbm, fit_logreg, text_of
-from sklearn.decomposition import PCA
+from run_models import EVAL_KS, TRAIN_KS, fit_logreg, text_of
 
 C_GRID = [0.01, 0.1, 0.3, 1.0, 10.0, 100.0]
 FEATURE_SETS = ["all", "no_text", "no_hist", "hist_only"]
@@ -72,21 +70,6 @@ def main():
                                                      max_features=20000).fit(Ttr).vocabulary_)
                     nfeat[("logreg", fs)] = len(cols) + n_text
             print(f"  logreg {fs} x {len(C_GRID)} C values done [{time.time() - t0:.0f}s]", flush=True)
-
-        # gbm as is (two versions)
-        uniq = np.stack(list(emb.values()))
-        pca = PCA(n_components=24, random_state=SEED).fit(uniq)
-        Z = {"train": pca.transform(emb_matrix(mtr, emb)), "val": pca.transform(emb_matrix(mca, emb)),
-             "test": pca.transform(emb_matrix(mte, emb))}
-        for name, use_emb in (("gbm", True), ("gbm_notext", False)):
-            A = np.hstack([Xtr.to_numpy()] + ([Z["train"]] if use_emb else []))
-            B = np.hstack([Xca.to_numpy()] + ([Z["val"]] if use_emb else []))
-            clf, n = fit_gbm(A, mtr.y, B, mca.y)
-            for split, X, m, T in splits:
-                M = np.hstack([X.to_numpy()] + ([Z[split]] if use_emb else []))
-                put((name, "all" if use_emb else "no_text", np.nan), split, m, clf.predict_proba(M)[:, 1])
-            nfeat[(name, "all" if use_emb else "no_text")] = A.shape[1]
-            print(f"  {name} done ({n} trees) [{time.time() - t0:.0f}s]", flush=True)
 
     # transformers come from saved preds (we dont have train preds for them)
     for name in ("transformer", "roberta"):

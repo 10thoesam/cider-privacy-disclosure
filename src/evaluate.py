@@ -28,7 +28,7 @@ SHORT = {
     "always_yes": "Always\nYES", "always_no": "Always NO", "pop_cell": "Pop. prior\n(cell)", "pop_sv": "Pop. prior\n(scen x var)",
     "user_cell": "User hist.\nsame cell", "user_sim": "User hist.\nsimilarity", "user_cf": "Collab.\nfiltering",
     "logreg": "LogReg\n+text", "logreg_nohist": "LogReg\nno history", "logreg_notext": "LogReg\nno text",
-    "logreg_cf": "LogReg\n+collab", "gbm_nohist": "GBM\nno history", "gbm_notext": "GBM\nno text", "gbm": "GBM\n+text",
+    "logreg_cf": "LogReg\n+collab",
     "transformer": "Distil-\nRoBERTa", "roberta": "RoBERTa\nbase",
 }
 MODEL_LABELS = {
@@ -39,8 +39,6 @@ MODEL_LABELS = {
     "logreg": "Logistic regression (TF-IDF + history)",
     "logreg_nohist": "Logistic regression (no history)", "logreg_notext": "Logistic regression (history, no text)",
     "logreg_cf": "Logistic regression + collaborative feature",
-    "gbm_notext": "Gradient boosting (no text)", "gbm_nohist": "Gradient boosting (no history)",
-    "gbm": "Gradient boosting (MiniLM + history)",
     "transformer": "DistilRoBERTa hybrid (fine-tuned)", "roberta": "RoBERTa-base hybrid (fine-tuned)",
 }
 # LLM numbers we compare against -> Guo et al. 2026 table 1 (accuracy %, history w/ full context)
@@ -186,7 +184,7 @@ def main():
     fold_summary = folds.groupby("model").acc.agg(["mean", "std"]).reset_index()
     fold_summary.to_csv(os.path.join(RESULTS_DIR, "fold_accuracy.csv"), index=False)
 
-    # paired test per user (k=all) -> best model vs GBM w/o history and vs user_sim
+    # paired test per user (k=all) -> best model (logreg no text) vs logreg w/o history
     if "logreg_notext" in preds and "logreg_nohist" in preds:
         from scipy.stats import wilcoxon
         a = preds["logreg_notext"]; b = preds["logreg_nohist"]
@@ -254,7 +252,7 @@ def main():
 
     # ---------------- breakdown per variant cell ----------------
     pv = []
-    for m in [x for x in ("logreg_notext", "logreg", "logreg_cf", "transformer", "roberta", "gbm", "logreg_nohist", "user_cf", "user_cell") if x in preds]:
+    for m in [x for x in ("logreg_notext", "logreg", "logreg_cf", "transformer", "roberta", "logreg_nohist", "user_cf", "user_cell") if x in preds]:
         df = preds[m]
         te = df[(df.split == "test") & (df.k == "all")]
         for v, g in te.groupby("variant"):
@@ -264,7 +262,7 @@ def main():
     pd.DataFrame(pv).to_csv(os.path.join(RESULTS_DIR, "per_variant.csv"), index=False)
 
     # how accuracy spreads out across users (best model)
-    sup = [x for x in ("logreg", "logreg_notext", "logreg_cf", "gbm", "gbm_notext", "transformer", "roberta") if x in preds]
+    sup = [x for x in ("logreg", "logreg_notext", "logreg_cf", "transformer", "roberta") if x in preds]
     accs = metrics[(metrics.k == "all") & (metrics.model.isin(sup))].set_index("model").acc
     best = accs.idxmax()
     print("best supervised model:", best)
@@ -280,15 +278,14 @@ def main():
 
 def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
     plt.rcParams.update({"font.size": 11, "figure.dpi": 150})
-    colors = {"gbm": "#1f77b4", "transformer": "#d62728", "roberta": "#8c564b", "logreg": "#2ca02c", "user_sim": "#9467bd",
+    colors = {"transformer": "#d62728", "roberta": "#8c564b", "logreg": "#2ca02c", "user_sim": "#9467bd",
               "logreg_cf": "#ff7f0e", "user_cf": "#17becf", "logreg_nohist": "#aaaaaa", "logreg_notext": "#ff7f0e",
-              "user_cell": "#8c564b", "gbm_nohist": "#7f7f7f", "pop_sv": "#bcbd22", "pop_cell": "#17becf",
-              "gbm_notext": "#e377c2"}
+              "user_cell": "#8c564b", "pop_sv": "#bcbd22", "pop_cell": "#17becf"}
 
     # fig 1 -> accuracy vs history size, LLM numbers drawn in too
     fig, ax = plt.subplots(figsize=(8, 5.2))
     kpos = {k: j for j, k in enumerate(K_ORDER)}
-    for m in ["logreg_notext", "logreg", "transformer", "roberta", "gbm", "user_cf", "user_cell", "user_sim", "logreg_nohist"]:
+    for m in ["logreg_notext", "logreg", "transformer", "roberta", "user_cf", "user_cell", "user_sim", "logreg_nohist"]:
         d = metrics[metrics.model == m]
         if len(d) == 0:
             continue
@@ -310,7 +307,7 @@ def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
     # fig 2 -> bar chart comparing models at k = all and k = 0
     fig, ax = plt.subplots(figsize=(10, 4.8))
     order = ["always_yes", "pop_cell", "pop_sv", "user_sim", "user_cell", "user_cf", "logreg_nohist",
-             "logreg_cf", "logreg", "gbm", "transformer", "roberta", "logreg_notext"]
+             "logreg_cf", "logreg", "transformer", "roberta", "logreg_notext"]
     order = [m for m in order if m in set(metrics.model)]
     dall = metrics[metrics.k == "all"].set_index("model").loc[order]
     d0 = metrics[metrics.k == "0"].set_index("model").loc[order]
@@ -334,7 +331,7 @@ def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
     fig.tight_layout(); fig.savefig(os.path.join(FIG, "fig3_fpr_fnr.png")); plt.close(fig)
 
     # fig 4 -> reliability diagrams before and after temperature scaling
-    show = [m for m in ("logreg_notext", "gbm", "transformer", "roberta") if m in rel_data]
+    show = [m for m in ("logreg_notext", "transformer", "roberta") if m in rel_data]
     fig, axes = plt.subplots(1, len(show), figsize=(4 * len(show), 4), squeeze=False)
     bins = np.linspace(0, 1, 11)
     for ax, m in zip(axes[0], show):
@@ -355,7 +352,7 @@ def make_figures(metrics, calib, selective, fpsel, rel_data, preds, best):
 
     # fig 5 -> risk-coverage curves
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.3))
-    for m in ["logreg_notext", "logreg", "transformer", "roberta", "gbm", "user_cell", "logreg_nohist"]:
+    for m in ["logreg_notext", "logreg", "transformer", "roberta", "user_cell", "logreg_nohist"]:
         d = selective[(selective.model == m) & (selective.probs == "temp_scaled")]
         if len(d):
             axes[0].plot(100 * d.coverage, 100 * d.risk, marker=".", label=MODEL_LABELS[m], color=colors.get(m))

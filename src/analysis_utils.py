@@ -27,7 +27,6 @@ MODEL_LABEL = {
     "user_cf": "Collaborative filtering",
     "logreg_nohist": "LogReg, no history", "logreg_notext": "LogReg, no text",
     "logreg": "LogReg + text", "logreg_cf": "LogReg + collab",
-    "gbm_nohist": "GBM, no history", "gbm_notext": "GBM, no text", "gbm": "GBM + embeddings",
     "transformer": "DistilRoBERTa hybrid", "roberta": "RoBERTa-base hybrid",
 }
 
